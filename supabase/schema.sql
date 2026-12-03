@@ -39,8 +39,12 @@ create table if not exists public.erp_workspace_data (
   toppings jsonb not null default '[]'::jsonb,
   orders jsonb not null default '[]'::jsonb,
   expenses jsonb not null default '[]'::jsonb,
+  categories jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now()
 );
+
+alter table public.erp_workspace_data
+  add column if not exists categories jsonb not null default '[]'::jsonb;
 
 alter table public.erp_workspace_data enable row level security;
 

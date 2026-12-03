@@ -20,6 +20,10 @@ const STORAGE_KEY_ARTICLES = 'erp-weihnachtsmarkt-articles';
 const STORAGE_KEY_TOPPINGS = 'erp-weihnachtsmarkt-toppings';
 const STORAGE_KEY_ORDERS = 'erp-weihnachtsmarkt-orders';
 const STORAGE_KEY_EXPENSES = 'erp-weihnachtsmarkt-expenses';
+const STORAGE_KEY_CATEGORIES = 'erp-weihnachtsmarkt-categories';
+
+const getArticleCategories = (articles) =>
+  [...new Set(articles.map((article) => article.category?.trim()).filter(Boolean))];
 
 const defaultArticles = [
   { id: 'art-1', name: 'Crepe', price: 4.5, costPrice: 1.7, category: 'Süß', stock: 48 },
@@ -189,11 +193,13 @@ function DashboardPage({ articles, orders, expenses }) {
   );
 }
 
-function ArticlesPage({ articles, setArticles, toppings, setToppings }) {
+function ArticlesPage({ articles, setArticles, toppings, setToppings, categories, setCategories }) {
   const [articleName, setArticleName] = useState('');
   const [articlePrice, setArticlePrice] = useState('');
+  const [articleCategory, setArticleCategory] = useState(categories[0] || '');
   const [showInOpenOrders, setShowInOpenOrders] = useState(true);
 
+  const [categoryName, setCategoryName] = useState('');
   const [toppingName, setToppingName] = useState('');
   const [toppingPrice, setToppingPrice] = useState('');
   const [selectedToppingArticleId, setSelectedToppingArticleId] = useState(articles[0]?.id || '');
@@ -203,6 +209,32 @@ function ArticlesPage({ articles, setArticles, toppings, setToppings }) {
       setSelectedToppingArticleId(articles[0].id);
     }
   }, [articles, selectedToppingArticleId]);
+
+  useEffect(() => {
+    if (!articleCategory && categories[0]) {
+      setArticleCategory(categories[0]);
+    }
+  }, [articleCategory, categories]);
+
+  const addCategory = (event) => {
+    event.preventDefault();
+    const name = categoryName.trim();
+    if (!name || categories.some((category) => category.toLowerCase() === name.toLowerCase())) {
+      return;
+    }
+
+    setCategories((current) => [...current, name]);
+    setArticleCategory(name);
+    setCategoryName('');
+  };
+
+  const removeCategory = (name) => {
+    setCategories((current) => current.filter((category) => category !== name));
+    setArticles((current) =>
+      current.map((article) => (article.category === name ? { ...article, category: '' } : article))
+    );
+    setArticleCategory((current) => (current === name ? '' : current));
+  };
 
   const addArticle = (event) => {
     event.preventDefault();
@@ -217,6 +249,7 @@ function ArticlesPage({ articles, setArticles, toppings, setToppings }) {
         id: `art-${Date.now()}`,
         name,
         price: Number(articlePrice || 0),
+        category: articleCategory,
         showInOpenOrders,
       },
     ]);
@@ -269,6 +302,38 @@ function ArticlesPage({ articles, setArticles, toppings, setToppings }) {
       <PageHeader title="Artikel verwalten" showBack />
 
       <div className="two-column">
+        <form className="panel" onSubmit={addCategory}>
+          <h2>Kategorie anlegen</h2>
+          <label>
+            Name
+            <input
+              value={categoryName}
+              onChange={(event) => setCategoryName(event.target.value)}
+              placeholder="z. B. Getränke"
+              required
+            />
+          </label>
+          <button className="primary" type="submit">
+            <Plus size={16} /> Kategorie hinzufügen
+          </button>
+          {categories.length ? (
+            <div className="category-chip-list">
+              {categories.map((category) => (
+                <span key={category} className="category-chip">
+                  {category}
+                  <button
+                    type="button"
+                    onClick={() => removeCategory(category)}
+                    aria-label={`Kategorie ${category} löschen`}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </form>
+
         <form className="panel" onSubmit={addArticle}>
           <h2>Neuen Artikel anlegen</h2>
           <div className="form-grid">
@@ -279,6 +344,15 @@ function ArticlesPage({ articles, setArticles, toppings, setToppings }) {
             <label>
               Verkaufspreis
               <input type="number" min="0" step="0.1" value={articlePrice} onChange={(e) => setArticlePrice(e.target.value)} placeholder="4.50" />
+            </label>
+            <label>
+              Kategorie
+              <select value={articleCategory} onChange={(event) => setArticleCategory(event.target.value)}>
+                <option value="">Allgemein</option>
+                {categories.map((category) => (
+                  <option key={category} value={category}>{category}</option>
+                ))}
+              </select>
             </label>
           </div>
           <label className="article-open-order-toggle">
@@ -330,6 +404,7 @@ function ArticlesPage({ articles, setArticles, toppings, setToppings }) {
               <div key={article.id} className="list-item">
                 <div>
                   <strong>{article.name}</strong>
+                  <small>{article.category || 'Allgemein'}</small>
                   <label className="article-open-order-toggle">
                     <input
                       type="checkbox"
@@ -387,141 +462,121 @@ function ArticlesPage({ articles, setArticles, toppings, setToppings }) {
 }
 
 function getNextOrderNumber(existingOrders) {
-  const maxNumber = existingOrders.reduce((highest, order) => {
-    const match = String(order.id || '').match(/(\d+)$/);
-    const value = match ? Number(match[1]) : 0;
-    return Math.max(highest, value);
-  }, 1000);
+  const usedNumbers = new Set(
+    existingOrders
+      .map((order) => String(order.id || '').match(/^(?:ORD-)?(\d+)$/i))
+      .filter(Boolean)
+      .map((match) => Number(match[1]))
+  );
+  let nextNumber = 1;
+  while (usedNumbers.has(nextNumber)) {
+    nextNumber += 1;
+  }
 
-  return `ORD-${String(maxNumber + 1)}`;
+  return `ORD-${nextNumber}`;
 }
 
-function OrdersPage({ articles, toppings, orders, setOrders }) {
+function OrdersPage({ articles, toppings, categories, orders, setOrders }) {
   const [customerNumber, setCustomerNumber] = useState('');
-  const [positions, setPositions] = useState(() =>
-    articles[0] ? [{ id: `pos-${Date.now()}`, articleId: articles[0].id, toppings: [] }] : []
-  );
-  const [isArticleSelectorOpen, setIsArticleSelectorOpen] = useState(false);
-  const [activeArticlePositionId, setActiveArticlePositionId] = useState(null);
+  const [customerNumberError, setCustomerNumberError] = useState('');
+  const [quantities, setQuantities] = useState({});
+  const [legacyProducts, setLegacyProducts] = useState([]);
   const [isOrderListOpen, setIsOrderListOpen] = useState(false);
   const [editingOrderId, setEditingOrderId] = useState(null);
   const [saveMessage, setSaveMessage] = useState('');
   const [receipt, setReceipt] = useState(null);
-  const [handoverOrderId, setHandoverOrderId] = useState(null);
-  const handoverOrder = orders.find((order) => order.id === handoverOrderId) || null;
-  const hasPendingHandoverItems = handoverOrder?.items.some(
-    (item) => item.showInOpenOrders === false && !item.done
-  ) || false;
+  const catalog = useMemo(
+    () =>
+      articles.flatMap((article) => {
+        const articleToppings = toppings.filter((topping) => topping.articleId === article.id);
+        const category = article.category || 'Allgemein';
 
-  useEffect(() => {
-    if (handoverOrderId) {
-      return;
-    }
+        if (articleToppings.length) {
+          return articleToppings.map((topping) => ({
+            key: `${article.id}::${topping.id}`,
+            articleId: article.id,
+            articleName: article.name,
+            name: topping.name,
+            toppings: [topping.name],
+            price: Number(article.price || 0) + Number(topping.price || 0),
+            category,
+            showInOpenOrders: article.showInOpenOrders !== false,
+          }));
+        }
 
-    const paidOrderWithPendingHandover = orders.find(
-      (order) =>
-        order.paymentConfirmed &&
-        order.items?.some((item) => item.showInOpenOrders === false && !item.done)
-    );
-    if (paidOrderWithPendingHandover) {
-      setHandoverOrderId(paidOrderWithPendingHandover.id);
-    }
-  }, [orders, handoverOrderId]);
-
-  useEffect(() => {
-    if (!positions.length && articles[0]) {
-      setPositions([{ id: `pos-${Date.now()}`, articleId: articles[0].id, toppings: [] }]);
-    }
-  }, [articles, positions.length]);
-
-  const updatePosition = (positionId, updater) => {
-    setPositions((current) =>
-      current.map((position) => (position.id === positionId ? updater(position) : position))
-    );
-  };
-
-  const addPosition = () => {
-    if (!articles.length) {
-      return;
-    }
-
-    setPositions((current) => [
-      ...current,
-      {
-        id: `pos-${Date.now()}-${Math.random()}`,
-        articleId: articles[0].id,
-        toppings: [],
-      },
-    ]);
-  };
-
-  const removePosition = (positionId) => {
-    setPositions((current) => current.filter((position) => position.id !== positionId));
-  };
-
-  const togglePositionTopping = (positionId, toppingName) => {
-    updatePosition(positionId, (position) => ({
-      ...position,
-      toppings: position.toppings.includes(toppingName)
-        ? position.toppings.filter((item) => item !== toppingName)
-        : [...position.toppings, toppingName],
+        return [{
+          key: `${article.id}::base`,
+          articleId: article.id,
+          articleName: article.name,
+          name: article.name,
+          toppings: [],
+          price: Number(article.price || 0),
+          category,
+          showInOpenOrders: article.showInOpenOrders !== false,
+        }];
+      }),
+    [articles, toppings]
+  );
+  const products = [...catalog, ...legacyProducts];
+  const positions = products
+    .filter((product) => Number(quantities[product.key] || 0) > 0)
+    .map((product) => ({
+      ...product,
+      quantity: Number(quantities[product.key]),
     }));
+  const groupedProducts = useMemo(() => {
+    const groups = new Map();
+    products.forEach((product) => {
+      if (!groups.has(product.category)) groups.set(product.category, []);
+      groups.get(product.category).push(product);
+    });
+    return [...groups.entries()];
+  }, [catalog, legacyProducts]);
+  const setProductQuantity = (key, quantity) => {
+    setQuantities((current) => {
+      const next = { ...current };
+      if (quantity > 0) {
+        next[key] = quantity;
+      } else {
+        delete next[key];
+      }
+      return next;
+    });
   };
 
-  const positionOrderTotal = (position) => {
-    const article = articles.find((item) => item.id === position.articleId);
-    if (!article) {
-      return 0;
-    }
-
-    const toppingPrice = position.toppings.reduce((sum, toppingName) => {
-      const topping = toppings.find((item) => item.name === toppingName);
-      return sum + Number(topping?.price || 0);
-    }, 0);
-
-    return Number(article.price) + toppingPrice;
-  };
-
-  const orderTotal = positions.reduce((sum, position) => sum + positionOrderTotal(position), 0);
+  const orderTotal = positions.reduce((sum, position) => sum + position.price * position.quantity, 0);
   const editingOrder = orders.find((order) => order.id === editingOrderId) || null;
-  const requiresCustomerNumber = positions.some((position) => {
-    const article = articles.find((item) => item.id === position.articleId);
-    return article && article.showInOpenOrders !== false;
-  });
+  const displayedOrderNumber = editingOrder?.id || getNextOrderNumber(orders);
+  const requiresCustomerNumber = positions.some((position) => position.showInOpenOrders);
 
   const handleSubmit = (event) => {
     event.preventDefault();
 
-    const validPositions = positions.filter((position) => position.articleId);
-    if (!validPositions.length || (requiresCustomerNumber && !customerNumber.trim())) {
+    if (!positions.length) {
       return;
     }
 
-    const items = validPositions.map((position) => {
-      const article = articles.find((item) => item.id === position.articleId);
-      if (!article) {
-        return null;
-      }
+    if (requiresCustomerNumber && !customerNumber) {
+      setCustomerNumberError('Bitte wähle eine Kundennummer aus.');
+      return;
+    }
 
-      const articleName = article.name;
-      const quantity = 1;
-      const toppings = position.toppings;
+    const items = positions.map((position) => {
       const existingItem = editingOrder?.items.find(
         (item) =>
-          item.articleName === articleName &&
-          Number(item.quantity || 1) === quantity &&
-          [...(item.toppings || [])].sort().join('|') === [...toppings].sort().join('|') &&
-          (item.showInOpenOrders !== false) === (article.showInOpenOrders !== false)
+          item.articleName === position.articleName &&
+          [...(item.toppings || [])].sort().join('|') === [...position.toppings].sort().join('|') &&
+          (item.showInOpenOrders !== false) === position.showInOpenOrders
       );
 
       return {
-        articleName,
-        quantity,
-        toppings,
-        showInOpenOrders: article.showInOpenOrders !== false,
+        articleName: position.articleName,
+        quantity: position.quantity,
+        toppings: position.toppings,
+        showInOpenOrders: position.showInOpenOrders,
         done: Boolean(existingItem?.done),
       };
-    }).filter(Boolean);
+    });
 
     if (editingOrder) {
       const updatedOrder = {
@@ -539,7 +594,9 @@ function OrdersPage({ articles, toppings, orders, setOrders }) {
       setSaveMessage(`Bestellung ${editingOrder.id} wurde aktualisiert.`);
       setEditingOrderId(null);
       setCustomerNumber('');
-      setPositions(articles[0] ? [{ id: `pos-${Date.now()}`, articleId: articles[0].id, toppings: [] }] : []);
+      setCustomerNumberError('');
+      setQuantities({});
+      setLegacyProducts([]);
       return;
     }
 
@@ -557,20 +614,48 @@ function OrdersPage({ articles, toppings, orders, setOrders }) {
     setOrders((current) => [newOrder, ...current]);
     setReceipt(newOrder);
     setCustomerNumber('');
-    setPositions(articles[0] ? [{ id: `pos-${Date.now()}`, articleId: articles[0].id, toppings: [] }] : []);
+    setCustomerNumberError('');
+    setQuantities({});
+    setLegacyProducts([]);
   };
 
   const editExistingOrder = (order) => {
     setEditingOrderId(order.id);
     setCustomerNumber(order.customerNumber || '');
-    setPositions(order.items.flatMap((item, index) => {
-      const article = articles.find((entry) => entry.name === item.articleName) || articles[0];
-      return Array.from({ length: Math.max(1, Number(item.quantity || 1)) }, (_, copyIndex) => ({
-        id: `edit-${order.id}-${index}-${copyIndex}-${Date.now()}`,
-        articleId: article?.id || '',
-        toppings: item.toppings || [],
-      }));
-    }));
+    setCustomerNumberError('');
+    const nextLegacyProducts = [];
+    const nextQuantities = {};
+    order.items.forEach((item, index) => {
+      const itemToppings = item.toppings || [];
+      let product = catalog.find(
+        (entry) =>
+          entry.articleName === item.articleName &&
+          [...entry.toppings].sort().join('|') === [...itemToppings].sort().join('|')
+      );
+
+      if (!product) {
+        const article = articles.find((entry) => entry.name === item.articleName);
+        const toppingTotal = itemToppings.reduce((sum, toppingName) => {
+          const topping = toppings.find((entry) => entry.name === toppingName);
+          return sum + Number(topping?.price || 0);
+        }, 0);
+        product = {
+          key: `legacy-${order.id}-${index}`,
+          articleId: article?.id || '',
+          articleName: item.articleName,
+          name: itemToppings.length ? itemToppings.join(', ') : item.articleName,
+          toppings: itemToppings,
+          price: Number(article?.price || 0) + toppingTotal,
+          category: article?.category || 'Bestehende Positionen',
+          showInOpenOrders: item.showInOpenOrders !== false,
+        };
+        nextLegacyProducts.push(product);
+      }
+
+      nextQuantities[product.key] = (nextQuantities[product.key] || 0) + Math.max(1, Number(item.quantity || 1));
+    });
+    setLegacyProducts(nextLegacyProducts);
+    setQuantities(nextQuantities);
     setIsOrderListOpen(false);
     setSaveMessage('');
   };
@@ -578,58 +663,212 @@ function OrdersPage({ articles, toppings, orders, setOrders }) {
   const cancelOrderEdit = () => {
     setEditingOrderId(null);
     setCustomerNumber('');
-    setPositions(articles[0] ? [{ id: `pos-${Date.now()}`, articleId: articles[0].id, toppings: [] }] : []);
+    setCustomerNumberError('');
+    setQuantities({});
+    setLegacyProducts([]);
   };
 
   const confirmPayment = () => {
+    const items = receipt.items.map((item) =>
+      item.showInOpenOrders === false ? { ...item, done: true } : item
+    );
     const paidOrder = {
       ...receipt,
       paymentConfirmed: true,
+      items,
+      status: items.every((item) => Boolean(item.done)) ? 'erledigt' : 'offen',
     };
+
     setOrders((current) =>
       current.map((order) => (order.id === receipt.id ? paidOrder : order))
     );
     setReceipt(null);
-
-    if (paidOrder.items.some((item) => item.showInOpenOrders === false && !item.done)) {
-      setHandoverOrderId(paidOrder.id);
-    }
-  };
-
-  const completeImmediateItem = (itemIndex) => {
-    if (!handoverOrder) {
-      return;
-    }
-
-    const updatedItems = handoverOrder.items.map((item, index) =>
-      index === itemIndex ? { ...item, done: true } : item
-    );
-    const allItemsDone = updatedItems.every((item) => Boolean(item.done));
-
-    setOrders((current) =>
-      current.map((order) => {
-        if (order.id !== handoverOrder.id) {
-          return order;
-        }
-
-        return {
-          ...order,
-          items: order.items.map((item, index) =>
-            index === itemIndex ? { ...item, done: true } : item
-          ),
-          status: updatedItems.every((item) => Boolean(item.done)) ? 'erledigt' : 'offen',
-        };
-      })
-    );
-
-    if (allItemsDone) {
-      setHandoverOrderId(null);
-    }
   };
 
   return (
     <div>
       <PageHeader title="Bestellung erfassen" showBack />
+      {saveMessage ? <p className="order-save-message" role="status">{saveMessage}</p> : null}
+
+      <form className="panel" onSubmit={handleSubmit}>
+        {editingOrder ? <h2>Bestellung {editingOrder.id} bearbeiten</h2> : null}
+        <div className="order-number-banner" aria-live="polite">
+          <span>Auftragsnummer</span>
+          <strong>{displayedOrderNumber}</strong>
+        </div>
+        <div className="order-catalog">
+          {groupedProducts.length ? groupedProducts.map(([category, categoryProducts]) => {
+            const articleGroups = new Map();
+            categoryProducts.forEach((product) => {
+              const key = product.articleId || product.articleName;
+              if (!articleGroups.has(key)) articleGroups.set(key, []);
+              articleGroups.get(key).push(product);
+            });
+
+            return (
+              <section key={category} className="order-category-section">
+                <h2>{category}</h2>
+                {[...articleGroups.values()].map((articleProducts) => (
+                  <div key={articleProducts[0].key} className="order-product-group">
+                    {articleProducts.length > 1 || articleProducts[0].toppings.length ? (
+                      <h3>{articleProducts[0].articleName}</h3>
+                    ) : null}
+                    <div className="order-product-grid">
+                      {articleProducts.map((product) => {
+                        const quantity = Number(quantities[product.key] || 0);
+                        return (
+                          <article key={product.key} className={`order-product-card${quantity ? ' selected' : ''}`}>
+                            <div className="order-product-description">
+                              <strong>{product.name}</strong>
+                            </div>
+                            <div className="quantity-stepper" aria-label={`${product.name} Menge`}>
+                              <button
+                                type="button"
+                                onClick={() => setProductQuantity(product.key, quantity - 1)}
+                                disabled={!quantity}
+                                aria-label={`${product.name} verringern`}
+                              >
+                                −
+                              </button>
+                              <span aria-live="polite">{quantity}</span>
+                              <button
+                                type="button"
+                                onClick={() => setProductQuantity(product.key, quantity + 1)}
+                                aria-label={`${product.name} erhöhen`}
+                              >
+                                +
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </section>
+            );
+          }) : (
+            <p className="empty-state">Lege zuerst Artikel und Kategorien unter „Artikel verwalten“ an.</p>
+          )}
+        </div>
+
+        <section className="customer-number-picker" aria-labelledby="customer-number-heading">
+          <h2 id="customer-number-heading">
+            Kundennummer{requiresCustomerNumber ? ' *' : ''}
+          </h2>
+          <p>
+            {requiresCustomerNumber
+              ? 'Wähle eine Nummer von 1 bis 20.'
+              : 'Optional für Artikel ohne offenen Auftrag.'}
+          </p>
+          <div
+            className="customer-number-grid"
+            role="group"
+            aria-label="Kundennummer auswählen"
+            aria-invalid={Boolean(customerNumberError)}
+            aria-describedby={customerNumberError ? 'customer-number-error' : undefined}
+          >
+            {Array.from({ length: 20 }, (_, index) => String(index + 1)).map((number) => (
+              <button
+                type="button"
+                key={number}
+                className={`customer-number-option${customerNumber === number ? ' selected' : ''}`}
+                aria-pressed={customerNumber === number}
+                onClick={() => {
+                  setCustomerNumber(number);
+                  setCustomerNumberError('');
+                }}
+              >
+                {number}
+              </button>
+            ))}
+            {editingOrder && customerNumber && !/^(?:[1-9]|1\d|20)$/.test(customerNumber) ? (
+              <button
+                type="button"
+                className="customer-number-option legacy selected"
+                aria-pressed={true}
+                onClick={() => {
+                  setCustomerNumber(editingOrder.customerNumber);
+                  setCustomerNumberError('');
+                }}
+              >
+                {editingOrder.customerNumber}
+              </button>
+            ) : null}
+          </div>
+          {customerNumberError ? (
+            <p className="customer-number-error" id="customer-number-error" role="alert">
+              {customerNumberError}
+            </p>
+          ) : null}
+        </section>
+
+        <div className="summary-box">
+          <strong>Gesamtpreis:</strong> {formatMoney(orderTotal)}
+        </div>
+
+        <button className="primary" type="submit">
+          <ShoppingCart size={16} /> {editingOrder ? 'Änderungen speichern' : 'Bestellung aufnehmen'}
+        </button>
+        {editingOrder ? (
+          <button type="button" className="secondary-button order-edit-cancel" onClick={cancelOrderEdit}>
+            Bearbeitung abbrechen
+          </button>
+        ) : null}
+      </form>
+
+      {receipt ? (
+        <div className="receipt-overlay" onClick={() => setReceipt(null)}>
+          <div className="receipt-panel" onClick={(event) => event.stopPropagation()}>
+            <div className="receipt-header">
+              <div>
+                <span className="receipt-label">Abrechnung</span>
+                <h3>{receipt.id}</h3>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setReceipt(null)}
+                aria-label="Abrechnung schließen"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="receipt-list">
+              {receipt.items.map((item, index) => {
+                const basePrice = articles.find((entry) => entry.name === item.articleName)?.price || 0;
+                const toppingTotal = (item.toppings || []).reduce((sum, toppingName) => {
+                  const topping = toppings.find((entry) => entry.name === toppingName);
+                  return sum + Number(topping?.price || 0);
+                }, 0);
+
+                return (
+                  <div key={`${receipt.id}-${index}`} className="receipt-item">
+                    <div className="receipt-item-main">
+                      <strong>{item.quantity}x {item.articleName}</strong>
+                      {item.toppings?.length > 0 ? <small>{item.toppings.join(', ')}</small> : <small>ohne Extras</small>}
+                    </div>
+                    <span>{formatMoney((basePrice + toppingTotal) * Number(item.quantity || 1))}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="receipt-total">
+              <span>Gesamt</span>
+              <strong>{formatMoney(receipt.total)}</strong>
+            </div>
+
+            <div className="receipt-actions">
+              <button type="button" className="primary" onClick={confirmPayment}>
+                bezahlt
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <div className="order-management-actions">
         <button
           type="button"
@@ -676,234 +915,6 @@ function OrdersPage({ articles, toppings, orders, setOrders }) {
           ) : (
             <p className="empty-state">Noch keine Bestellungen vorhanden.</p>
           )}
-        </div>
-      ) : null}
-
-      {saveMessage ? <p className="order-save-message" role="status">{saveMessage}</p> : null}
-
-      <form className="panel" onSubmit={handleSubmit}>
-        {editingOrder ? <h2>Bestellung {editingOrder.id} bearbeiten</h2> : null}
-        <div className="form-grid">
-          <label>
-            Kundennummer{requiresCustomerNumber ? ' *' : ''}
-            <input
-              value={customerNumber}
-              onChange={(e) => setCustomerNumber(e.target.value)}
-              placeholder="z. B. K-1042"
-              required={requiresCustomerNumber}
-              aria-required={requiresCustomerNumber}
-            />
-            {requiresCustomerNumber ? <small>Pflichtfeld für Artikel in offenen Aufträgen</small> : null}
-          </label>
-        </div>
-
-        <div className="position-list">
-          {positions.map((position) => {
-            const positionArticle = articles.find((item) => item.id === position.articleId) || articles[0];
-            const positionToppings = toppings.filter((topping) => {
-              if (!topping.articleId) {
-                return true;
-              }
-              return topping.articleId === position.articleId;
-            });
-
-            return (
-              <div key={position.id} className="position-card">
-                <div className="position-head">
-                  <div className="field-group position-article-field">
-                    <span>Artikel</span>
-                    <button
-                      type="button"
-                      className="article-picker-button"
-                      onClick={() => {
-                        setActiveArticlePositionId(position.id);
-                        setIsArticleSelectorOpen(true);
-                      }}
-                    >
-                      {positionArticle ? positionArticle.name : 'Artikel auswählen'}
-                    </button>
-                  </div>
-
-                  {positions.length > 1 ? (
-                    <button type="button" className="icon-button danger-button" onClick={() => removePosition(position.id)}>
-                      <Trash2 size={15} />
-                    </button>
-                  ) : null}
-                </div>
-
-                <div className="topping-picker">
-                  {positionToppings.map((topping) => {
-                    const isSelected = position.toppings.includes(topping.name);
-                    return (
-                      <button
-                        key={topping.id}
-                        type="button"
-                        className={`topping-chip ${isSelected ? 'selected' : ''}`}
-                        onClick={() => togglePositionTopping(position.id, topping.name)}
-                      >
-                        {topping.name}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="position-total">
-                  <strong>Position:</strong> {formatMoney(positionOrderTotal(position))}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        <button type="button" className="secondary-button" onClick={addPosition}>
-          <Plus size={16} /> Position hinzufügen
-        </button>
-
-        {isArticleSelectorOpen ? (
-          <div className="article-picker-overlay" onClick={() => setIsArticleSelectorOpen(false)}>
-            <div className="article-picker-modal" onClick={(event) => event.stopPropagation()}>
-              <div className="article-picker-header">
-                <h3>Artikel wählen</h3>
-                <button type="button" className="icon-button" onClick={() => setIsArticleSelectorOpen(false)}>
-                  ×
-                </button>
-              </div>
-
-              <div className="article-picker-grid">
-                {articles.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`article-option ${positions.find((position) => position.id === activeArticlePositionId)?.articleId === item.id ? 'selected' : ''}`}
-                    onClick={() => {
-                      if (activeArticlePositionId) {
-                        updatePosition(activeArticlePositionId, (current) => ({
-                          ...current,
-                          articleId: item.id,
-                          toppings: [],
-                        }));
-                      }
-                      setActiveArticlePositionId(null);
-                      setIsArticleSelectorOpen(false);
-                    }}
-                  >
-                    <strong>{item.name}</strong>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        <div className="summary-box">
-          <strong>Gesamtpreis:</strong> {formatMoney(orderTotal)}
-        </div>
-
-        <button className="primary" type="submit">
-          <ShoppingCart size={16} /> {editingOrder ? 'Änderungen speichern' : 'Bestellung aufnehmen'}
-        </button>
-        {editingOrder ? (
-          <button type="button" className="secondary-button order-edit-cancel" onClick={cancelOrderEdit}>
-            Bearbeitung abbrechen
-          </button>
-        ) : null}
-      </form>
-
-      {receipt ? (
-        <div className="receipt-overlay" onClick={() => setReceipt(null)}>
-          <div className="receipt-panel" onClick={(event) => event.stopPropagation()}>
-            <div className="receipt-header">
-              <div>
-                <span className="receipt-label">Abrechnung</span>
-                <h3>{receipt.id}</h3>
-              </div>
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => setReceipt(null)}
-                aria-label="Abrechnung schließen"
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="receipt-list">
-              {receipt.items.map((item, index) => {
-                const basePrice = articles.find((entry) => entry.name === item.articleName)?.price || 0;
-                const toppingTotal = (item.toppings || []).reduce((sum, toppingName) => {
-                  const topping = toppings.find((entry) => entry.name === toppingName);
-                  return sum + Number(topping?.price || 0);
-                }, 0);
-
-                return (
-                  <div key={`${receipt.id}-${index}`} className="receipt-item">
-                    <div className="receipt-item-main">
-                      <strong>{item.quantity}x {item.articleName}</strong>
-                      {item.toppings.length > 0 ? <small>{item.toppings.join(', ')}</small> : <small>ohne Extras</small>}
-                    </div>
-                    <span>{formatMoney((basePrice + toppingTotal) * Number(item.quantity || 1))}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="receipt-total">
-              <span>Gesamt</span>
-              <strong>{formatMoney(receipt.total)}</strong>
-            </div>
-
-            <div className="receipt-actions">
-              <button type="button" className="primary" onClick={confirmPayment}>
-                bezahlt
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {handoverOrder ? (
-        <div
-          className="receipt-overlay"
-          onClick={() => !hasPendingHandoverItems && setHandoverOrderId(null)}
-        >
-          <div className="receipt-panel handover-panel" onClick={(event) => event.stopPropagation()}>
-            <div className="receipt-header">
-              <div>
-                <span className="receipt-label">Zahlung bestätigt</span>
-                <h3>Direkt mitgegeben</h3>
-              </div>
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => setHandoverOrderId(null)}
-                disabled={hasPendingHandoverItems}
-                aria-label="Übersicht schließen"
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="immediate-items">
-              {handoverOrder.items.map((item, index) =>
-                item.showInOpenOrders === false ? (
-                  <div key={`${handoverOrder.id}-immediate-${index}`} className={`immediate-item ${item.done ? 'done' : ''}`}>
-                    <div>
-                      <strong>{item.quantity}× {item.articleName}</strong>
-                      {item.toppings?.length ? <small>{item.toppings.join(', ')}</small> : null}
-                    </div>
-                    <button
-                      type="button"
-                      className={item.done ? 'immediate-done-button' : 'primary small'}
-                      onClick={() => completeImmediateItem(index)}
-                      disabled={item.done}
-                    >
-                      {item.done ? 'Erledigt' : 'Als erledigt markieren'}
-                    </button>
-                  </div>
-                ) : null
-              )}
-            </div>
-          </div>
         </div>
       ) : null}
     </div>
@@ -999,11 +1010,19 @@ function DeleteOrdersPage({ orders, setOrders }) {
 }
 
 function OpenOrdersPage({ orders, setOrders }) {
-  const openOrders = orders.filter(
-    (order) =>
-      order.status === 'offen' &&
-      order.items?.some((item) => item.showInOpenOrders !== false && !item.done)
-  );
+  const openOrders = orders
+    .filter(
+      (order) =>
+        order.status === 'offen' &&
+        order.items?.some((item) => item.showInOpenOrders !== false && !item.done)
+    )
+    .sort((a, b) => {
+      const aCreatedAt = new Date(a.createdAt || '').getTime();
+      const bCreatedAt = new Date(b.createdAt || '').getTime();
+      const aTimestamp = Number.isNaN(aCreatedAt) ? Number.POSITIVE_INFINITY : aCreatedAt;
+      const bTimestamp = Number.isNaN(bCreatedAt) ? Number.POSITIVE_INFINITY : bCreatedAt;
+      return aTimestamp - bTimestamp;
+    });
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [pendingConfirmation, setPendingConfirmation] = useState(false);
   const [pendingItemAction, setPendingItemAction] = useState(null);
@@ -1691,6 +1710,10 @@ function WorkspaceApp({ session, onSignOut }) {
   const [toppings, setToppings] = useStoredState(STORAGE_KEY_TOPPINGS, defaultToppings);
   const [orders, setOrders] = useStoredState(STORAGE_KEY_ORDERS, defaultOrders);
   const [expenses, setExpenses] = useStoredState(STORAGE_KEY_EXPENSES, defaultExpenses);
+  const [categories, setCategories] = useStoredState(
+    STORAGE_KEY_CATEGORIES,
+    getArticleCategories(articles)
+  );
   const [isWorkspaceReady, setIsWorkspaceReady] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -1717,7 +1740,7 @@ function WorkspaceApp({ session, onSignOut }) {
 
       const { data, error: workspaceLoadError } = await supabase
         .from('erp_workspace_data')
-        .select('articles, toppings, orders, expenses')
+        .select('articles, toppings, orders, expenses, categories')
         .eq('id', 1)
         .maybeSingle();
 
@@ -1732,6 +1755,12 @@ function WorkspaceApp({ session, onSignOut }) {
         if (Array.isArray(data.toppings)) setToppings(data.toppings);
         if (Array.isArray(data.orders)) setOrders(data.orders);
         if (Array.isArray(data.expenses)) setExpenses(data.expenses);
+        setCategories(
+          [...new Set([
+            ...(Array.isArray(data.categories) ? data.categories : []),
+            ...getArticleCategories(Array.isArray(data.articles) ? data.articles : []),
+          ])]
+        );
         setIsWorkspaceReady(true);
         return;
       }
@@ -1744,6 +1773,7 @@ function WorkspaceApp({ session, onSignOut }) {
           toppings,
           orders,
           expenses,
+          categories,
         });
 
       if (!isActive) return;
@@ -1755,7 +1785,7 @@ function WorkspaceApp({ session, onSignOut }) {
       if (initializeError?.code === '23505') {
         const { data: existingData, error: reloadError } = await supabase
           .from('erp_workspace_data')
-          .select('articles, toppings, orders, expenses')
+          .select('articles, toppings, orders, expenses, categories')
           .eq('id', 1)
           .single();
 
@@ -1769,6 +1799,12 @@ function WorkspaceApp({ session, onSignOut }) {
         setToppings(existingData.toppings);
         setOrders(existingData.orders);
         setExpenses(existingData.expenses);
+        setCategories(
+          [...new Set([
+            ...(Array.isArray(existingData.categories) ? existingData.categories : []),
+            ...getArticleCategories(existingData.articles || []),
+          ])]
+        );
       }
 
       setIsWorkspaceReady(true);
@@ -1800,6 +1836,7 @@ function WorkspaceApp({ session, onSignOut }) {
             toppings,
             orders,
             expenses,
+            categories,
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'id' }
@@ -1811,7 +1848,7 @@ function WorkspaceApp({ session, onSignOut }) {
     }, 500);
 
     return () => window.clearTimeout(timeoutId);
-  }, [isWorkspaceReady, articles, toppings, orders, expenses]);
+  }, [isWorkspaceReady, articles, toppings, orders, expenses, categories]);
 
   if (workspaceError) {
     return (
@@ -1846,11 +1883,28 @@ function WorkspaceApp({ session, onSignOut }) {
           <Route path="/" element={<DashboardPage articles={articles} orders={orders} expenses={expenses} />} />
           <Route
             path="/artikel"
-            element={<ArticlesPage articles={articles} setArticles={setArticles} toppings={toppings} setToppings={setToppings} />}
+            element={
+              <ArticlesPage
+                articles={articles}
+                setArticles={setArticles}
+                toppings={toppings}
+                setToppings={setToppings}
+                categories={categories}
+                setCategories={setCategories}
+              />
+            }
           />
           <Route
             path="/bestellungen"
-            element={<OrdersPage articles={articles} toppings={toppings} orders={orders} setOrders={setOrders} />}
+            element={
+              <OrdersPage
+                articles={articles}
+                toppings={toppings}
+                categories={categories}
+                orders={orders}
+                setOrders={setOrders}
+              />
+            }
           />
           <Route
             path="/auftraege-loeschen"
